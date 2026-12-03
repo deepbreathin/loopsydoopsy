@@ -83,6 +83,8 @@ export class Engine extends EventTarget {
     this.latencyMode = MOBILE || /Firefox/.test(UA) ? 'smooth' : 'fast';
     this.echoCancel = ECHO_CANCEL_DEFAULT; // per device (see main.js), not per soundboard
     this.running = false;
+    this.headphonesMode = false;
+    this.metronomeNotes = [];
     this.origin = 0;
     this.pads = Array.from({ length: PAD_COUNT }, (_, i) => new Pad(i));
     this.mic = null;
@@ -406,6 +408,7 @@ export class Engine extends EventTarget {
 
   // `origin` is where bar 1 lands; enabled loops start (from their beginning) at `startAt`.
   startTransport(origin = this.now + 0.06, startAt = origin) {
+    this.cancelMetronome();
     this.origin = origin;
     this.running = true;
     for (const pad of this.pads) {
@@ -419,6 +422,7 @@ export class Engine extends EventTarget {
 
   stopTransport() {
     this.running = false;
+    this.cancelMetronome();
     for (const pad of this.pads) {
       this.stopSource(pad, this.now);
       pad.pending = null;
@@ -442,6 +446,7 @@ export class Engine extends EventTarget {
     const now = this.now;
     for (const pad of this.pads) this.updatePad(pad, now);
     if (DUCK_WHILE_RECORDING) this.updateDuck(now);
+    this.updateMetronome(now);
     // Let phones return to playback-only audio once recording and pre-roll are idle.
     if (MOBILE && this.mic) {
       if (this.micBusy()) this.micIdleSince = 0;
@@ -463,6 +468,41 @@ export class Engine extends EventTarget {
     this.master.gain.setTargetAtTime(target, now, 0.02);
   }
 
+  // This is a device/session choice, not a soundboard setting: never restore it on a speaker.
+  setHeadphonesMode(enabled) {
+    this.headphonesMode = enabled;
+    if (!enabled) this.cancelMetronome();
+  }
+
+  cancelMetronome() {
+    for (const note of this.metronomeNotes) {
+      try { note.osc.stop(); } catch { /* already stopped */ }
+    }
+    this.metronomeNotes = [];
+    this.metronomeNext = null;
+    this.metronomeOrigin = null;
+  }
+
+  updateMetronome(now) {
+    const active = this.running && this.headphonesMode && this.pads.some((p) =>
+      p.state === 'armed' || p.state === 'recording' || (p.mode === 'loop' && p.source));
+    if (!active) {
+      if (this.metronomeNotes.length || this.metronomeNext != null) this.cancelMetronome();
+      return;
+    }
+    if (this.metronomeOrigin !== this.origin) {
+      this.cancelMetronome();
+      this.metronomeOrigin = this.origin;
+    }
+    this.metronomeNotes = this.metronomeNotes.filter((note) => note.at + 0.06 > now);
+    if (this.metronomeNext == null) this.metronomeNext = Math.ceil((now + 0.005 - this.origin) / this.beat);
+    while (this.origin + this.metronomeNext * this.beat < now + 0.12) {
+      const beat = this.metronomeNext++;
+      const at = this.origin + beat * this.beat;
+      if (at >= now) this.metronomeNotes.push({ at, osc: this.beep(at, mod(beat, this.settings.beatsPerBar) === 0) });
+    }
+  }
+
   // ---------- count-in ----------
 
   beep(when, accent) {
@@ -482,7 +522,7 @@ export class Engine extends EventTarget {
   // Optional beeps for the bar before a recording. Never on the downbeat itself, so
   // nothing ends up in the take.
   countInBeeps(start) {
-    if (!this.settings.countInBeeps) return [];
+    if (!this.settings.countInBeeps || this.headphonesMode) return [];
     const bpb = this.settings.beatsPerBar;
     const out = [];
     for (let i = bpb; i >= 1; i--) {

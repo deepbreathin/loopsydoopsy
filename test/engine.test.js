@@ -38,3 +38,32 @@ test('a recording and its trim tail use the same capture offset', async () => {
   assert.deepEqual(ranges, [[230, 3230], [230, 5230]]);
   assert.equal(pad.rec, null);
 });
+
+test('headphones metronome follows the loop grid and stops when disabled', () => {
+  const engine = new Engine({ bpm: 120, beatsPerBar: 4 });
+  engine.ctx = { currentTime: 10 };
+  engine.running = true;
+  engine.origin = 10.1;
+  engine.pads[0].state = 'recording';
+  const notes = [];
+  engine.beep = (at, accent) => {
+    const note = { at, accent, stopped: false, stop() { this.stopped = true; } };
+    notes.push(note);
+    return note;
+  };
+  engine.updateMetronome(10);
+  assert.equal(notes.length, 0);
+  engine.setHeadphonesMode(true);
+  engine.updateMetronome(10);
+  assert.deepEqual(notes.map(({ at, accent }) => [at, accent]), [[10.1, true]]);
+  engine.updateMetronome(10.5);
+  assert.deepEqual(notes.map(({ at, accent }) => [at, accent]), [[10.1, true], [10.6, false]]);
+  engine.setHeadphonesMode(false);
+  assert.equal(notes[1].stopped, true);
+  engine.updateMetronome(11);
+  assert.equal(notes.length, 2);
+  engine.setHeadphonesMode(true);
+  engine.pads[0].state = 'ready';
+  engine.updateMetronome(11);
+  assert.equal(notes.length, 2);
+});

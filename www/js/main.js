@@ -582,6 +582,10 @@ $('ffNoteClose').onclick = () => {
   }
 };
 
+$('setHeadphones').onchange = (e) => {
+  engine.setHeadphonesMode(e.target.checked);
+};
+
 // Echo cancelling belongs to the device (phone speaker or headphones), not to a soundboard:
 // on by default on phones and tablets, kept here once the user changes it.
 const ECHO_KEY = 'echoCancel';
@@ -673,6 +677,7 @@ function openSettings() {
   $('latInput').placeholder = engine.ctx ? `auto (${Math.round(engine.latency * 1000)})` : 'auto';
   for (const [id, key] of Object.entries(checks)) $(id).checked = settings[key];
   $('setEcho').checked = engine.echoCancel;
+  $('setHeadphones').checked = engine.headphonesMode;
   $('setBoost').value = settings.micBoost;
   showBoost();
   const locked = engine.anyRecorded();
